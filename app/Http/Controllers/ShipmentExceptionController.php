@@ -10,6 +10,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\View\View;
 
 class ShipmentExceptionController extends Controller
 {
@@ -17,6 +18,73 @@ class ShipmentExceptionController extends Controller
         protected EtaService $etaService,
         protected ExceptionService $exceptionService
     ) {
+    }
+
+    /**
+     * Display a paginated listing of all shipment exceptions and customs holds.
+     */
+    public function index(Request $request): View
+    {
+        $this->authorizeOperations();
+
+        $query = ShipmentException::with(['shipment.customer', 'shipment.carrier', 'shipment.originLocation', 'shipment.destinationLocation', 'reporter']);
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('shipment', function ($sq) use ($search) {
+                    $sq->where('shipment_number', 'like', "%{$search}%");
+                })
+                ->orWhere('description', 'like', "%{$search}%")
+                ->orWhere('exception_type', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->filled('status')) {
+            $status = strtoupper($request->status);
+            if ($status === 'OPEN') {
+                $query->whereIn('status', ['OPEN', 'INVESTIGATING']);
+            } elseif ($status === 'RESOLVED') {
+                $query->where('status', 'RESOLVED');
+            } elseif ($status === 'INVESTIGATING') {
+                $query->where('status', 'INVESTIGATING');
+            }
+        }
+
+        if ($request->filled('type')) {
+            $query->where('exception_type', $request->type);
+        }
+
+        // Summary counts for metric pills
+        $totalExceptionsCount = ShipmentException::count();
+        $openExceptionsCount = ShipmentException::where('status', 'OPEN')->count();
+        $investigatingExceptionsCount = ShipmentException::where('status', 'INVESTIGATING')->count();
+        $resolvedExceptionsCount = ShipmentException::where('status', 'RESOLVED')->count();
+
+        // Order: Unresolved (OPEN, INVESTIGATING) first, then latest detected
+        $exceptions = $query->orderByRaw("CASE WHEN status IN ('OPEN', 'INVESTIGATING') THEN 0 ELSE 1 END")
+            ->latest('detected_at')
+            ->latest('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        $exceptionTypes = config('cargotrace.exception_types', [
+            'CUSTOMS_HOLD',
+            'WEATHER_DELAY',
+            'PORT_CONGESTION',
+            'DAMAGED',
+            'MISROUTED',
+            'DOCUMENTATION_ISSUE',
+        ]);
+
+        return view('exceptions.index', compact(
+            'exceptions',
+            'totalExceptionsCount',
+            'openExceptionsCount',
+            'investigatingExceptionsCount',
+            'resolvedExceptionsCount',
+            'exceptionTypes'
+        ));
     }
 
     /**
@@ -88,7 +156,7 @@ class ShipmentExceptionController extends Controller
 
         $this->exceptionService->updateExceptionStatus($exception, $validated['status'], $request->user());
 
-        return redirect()->route('shipments.show', $exception->shipment_id)
+        return redirect()->back()
             ->with('success', "Exception '{$exception->exception_type}' status updated to {$validated['status']}.");
     }
 

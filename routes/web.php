@@ -45,6 +45,10 @@ Route::middleware('auth')->group(function () {
         Route::put('/shipments/{shipment}', [ShipmentController::class, 'update'])->name('shipments.update');
         Route::delete('/shipments/{shipment}', [ShipmentController::class, 'destroy'])->name('shipments.destroy');
 
+        // Operations & Control: Tracking Events & Exceptions Directory
+        Route::get('/tracking-events', [TrackingEventController::class, 'index'])->name('tracking-events.index');
+        Route::get('/exceptions', [ShipmentExceptionController::class, 'index'])->name('exceptions.index');
+
         // Record tracking events
         Route::post('/shipments/{shipment}/tracking-events', [TrackingEventController::class, 'store'])->name('shipments.tracking-events.store');
 
